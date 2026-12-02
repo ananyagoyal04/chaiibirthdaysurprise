@@ -13,25 +13,233 @@ body {
   overflow: hidden;
   background: #000;
   color: #fff;
-  font-family: "Fredoka", "Trebuchet MS", system-ui, sans-serif;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
 }
 
-#scene {
+#stars-canvas,
+#fx-canvas {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-  background: #000;
+  pointer-events: none;
 }
 
+#stars-canvas {
+  z-index: 1;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+}
+
+#fx-canvas {
+  z-index: 4;
+}
+
+.vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 78% 78% at 50% 50%,
+    rgba(0, 0, 0, 0) 48%,
+    rgba(0, 0, 0, 0.45) 82%,
+    rgba(0, 0, 0, 0.82) 100%
+  );
+}
+
+.film-grain {
+  position: fixed;
+  inset: -40px;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+/* Title in top ~18% band */
+#title-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18vh;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 0 4vw;
+}
+
+.title-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 60% 85% at 50% 42%,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.36) 55%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+#birthday-title {
+  position: relative;
+  font-family: "Great Vibes", "Allura", cursive;
+  font-weight: 400;
+  font-size: clamp(36px, 7vw, 102px);
+  line-height: 1.08;
+  letter-spacing: 0.015em;
+  text-align: center;
+  white-space: nowrap;
+  padding: 0.08em 0.28em;
+  opacity: 0;
+  background: linear-gradient(
+    105deg,
+    #f9df97 0%,
+    #f4be96 28%,
+    #e988a8 52%,
+    #fff4d4 60%,
+    #f4be96 74%,
+    #e988a8 100%
+  );
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px rgba(246, 198, 130, 0.34))
+          drop-shadow(0 0 28px rgba(235, 130, 168, 0.24));
+  will-change: opacity, filter, -webkit-mask-position, mask-position, background-position;
+}
+
+#birthday-title.shimmer {
+  animation: textSweep 6s ease-in-out infinite;
+}
+
+@keyframes textSweep {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.title-space {
+  display: inline;
+}
+
+@media (max-width: 767px), (orientation: portrait) {
+  #title-wrap {
+    height: 19vh;
+  }
+  #birthday-title {
+    font-size: clamp(34px, 10.5vw, 66px);
+    white-space: normal;
+    line-height: 0.98;
+  }
+  .title-line {
+    display: block;
+  }
+  .title-space {
+    display: none;
+  }
+}
+
+/* Photos */
+.photo-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 14px;
+  border: 1px solid rgba(235, 196, 128, 0.34);
+  background: rgba(18, 12, 10, 0.45);
+  overflow: visible;
+  opacity: 0;
+  will-change: transform, opacity, filter;
+  box-shadow:
+    0 0 26px rgba(235, 190, 118, 0.16),
+    0 0 54px rgba(225, 130, 155, 0.12),
+    0 16px 40px rgba(0, 0, 0, 0.72);
+}
+
+.photo-card::before {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  z-index: -1;
+  border-radius: 26px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(245, 200, 132, 0.2) 0%,
+    rgba(232, 132, 165, 0.12) 45%,
+    rgba(0, 0, 0, 0) 75%
+  );
+  filter: blur(12px);
+  pointer-events: none;
+}
+
+.photo-centre::before {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(246, 206, 126, 0.28) 0%,
+    rgba(218, 174, 102, 0.12) 50%,
+    rgba(0, 0, 0, 0) 76%
+  );
+}
+
+.photo-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 13px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 96% 96% at 50% 50%,
+    #000 76%,
+    rgba(0, 0, 0, 0.72) 92%,
+    rgba(0, 0, 0, 0.25) 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 96% 96% at 50% 50%,
+    #000 76%,
+    rgba(0, 0, 0, 0.72) 92%,
+    rgba(0, 0, 0, 0.25) 100%
+  );
+}
+
+.photo-centre {
+  z-index: 3;
+  box-shadow:
+    0 0 34px rgba(242, 200, 122, 0.24),
+    0 0 70px rgba(242, 200, 122, 0.14),
+    0 20px 48px rgba(0, 0, 0, 0.85);
+}
+
+.photo-centre img {
+  filter: grayscale(1) contrast(1.05);
+}
+
+.photo-corner[data-role="tl"] { z-index: 4; }
+.photo-corner[data-role="tr"] { z-index: 4; }
+.photo-corner[data-role="bl"] { z-index: 5; }
+.photo-corner[data-role="br"] { z-index: 5; }
+
+/* Start screen & Mute control */
 #start-screen {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -46,27 +254,27 @@ body {
 
 #start-btn {
   appearance: none;
-  border: 1px solid rgba(255, 198, 130, 0.55);
+  border: 1px solid rgba(245, 204, 134, 0.55);
   border-radius: 999px;
   padding: 14px 30px;
   background: rgba(255, 255, 255, 0.04);
   color: #fff6ea;
-  font: 600 18px/1 "Fredoka", "Trebuchet MS", system-ui, sans-serif;
-  letter-spacing: 0.03em;
+  font: 500 17px/1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.04em;
   cursor: pointer;
   box-shadow:
-    0 0 18px rgba(255, 180, 110, 0.28),
-    0 0 38px rgba(255, 95, 162, 0.18);
+    0 0 18px rgba(245, 198, 128, 0.28),
+    0 0 40px rgba(232, 130, 166, 0.18);
   transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
   animation: pulseGlow 2.6s ease-in-out infinite;
 }
 
 #start-btn:hover {
   transform: scale(1.04);
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08);
   box-shadow:
-    0 0 26px rgba(255, 195, 120, 0.48),
-    0 0 54px rgba(255, 95, 162, 0.3);
+    0 0 28px rgba(245, 204, 134, 0.48),
+    0 0 56px rgba(232, 130, 166, 0.3);
 }
 
 #start-btn:active {
@@ -76,13 +284,13 @@ body {
 @keyframes pulseGlow {
   0%, 100% {
     box-shadow:
-      0 0 18px rgba(255, 180, 110, 0.28),
-      0 0 38px rgba(255, 95, 162, 0.18);
+      0 0 18px rgba(245, 198, 128, 0.28),
+      0 0 40px rgba(232, 130, 166, 0.18);
   }
   50% {
     box-shadow:
-      0 0 28px rgba(255, 195, 120, 0.48),
-      0 0 56px rgba(255, 95, 162, 0.32);
+      0 0 28px rgba(245, 204, 134, 0.48),
+      0 0 58px rgba(232, 130, 166, 0.34);
   }
 }
 
@@ -90,15 +298,15 @@ body {
   position: fixed;
   top: 16px;
   right: 16px;
-  z-index: 20;
+  z-index: 40;
   width: 36px;
   height: 36px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(15, 15, 18, 0.65);
-  color: rgba(255, 255, 255, 0.82);
+  background: rgba(12, 12, 14, 0.65);
+  color: rgba(255, 255, 255, 0.84);
   cursor: pointer;
   backdrop-filter: blur(6px);
   transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
@@ -116,10 +324,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #start-btn {
+  #start-btn,
+  #birthday-title.shimmer {
     animation: none;
-    transition: none;
   }
+  #start-btn,
   #start-screen {
     transition: none;
   }

@@ -1,594 +1,309 @@
 (() => {
   "use strict";
 
-  const canvas = document.getElementById("scene");
+  const starsCanvas = document.getElementById("stars-canvas");
+  const sCtx = starsCanvas.getContext("2d");
+  const fxCanvas = document.getElementById("fx-canvas");
+  const fxCtx = fxCanvas.getContext("2d");
+
   const startScreen = document.getElementById("start-screen");
   const startBtn = document.getElementById("start-btn");
   const muteBtn = document.getElementById("mute-btn");
   const iconSound = document.getElementById("icon-sound");
   const iconMuted = document.getElementById("icon-muted");
   const bgm = document.getElementById("bgm");
+  const titleEl = document.getElementById("birthday-title");
 
-  const gl = canvas.getContext("webgl", {
-    alpha: false,
-    antialias: true,
-    powerPreference: "high-performance",
-  });
-
-  if (!gl) {
-    startBtn.textContent = "WebGL unavailable";
-    startBtn.disabled = true;
-    return;
-  }
-
-  const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let reducedMotion = reducedMotionQuery.matches;
-  reducedMotionQuery.addEventListener("change", (e) => {
+  const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let reducedMotion = reducedQuery.matches;
+  reducedQuery.addEventListener("change", (e) => {
     reducedMotion = e.matches;
   });
 
-  // ---------- Shaders ----------
-  const PORTRAIT_VS = `
-    attribute vec2 aPortraitPos;
-    attribute vec3 aSpherePos;
-    attribute vec3 aColor;
-    attribute vec3 aRand;
+  // Photo metadata & timeline config
+  const PHOTO_CONFIG = {
+    centre: {
+      el: document.querySelector('[data-role="centre"]'),
+      aspect: 732 / 1371,
+      baseTilt: 0,
+      start: 0,
+      dur: 3.0,
+      fromX: 0,
+      fromY: 0,
+      parallax: 6,
+      floatAmpX: 2.5,
+      floatAmpY: 4.5,
+      floatFreqX: 0.42,
+      floatFreqY: 0.55,
+      tiltAmp: 0.35,
+      phase: 0.2,
+      ease: (u) => 1 - Math.pow(1 - u, 3),
+    },
+    tl: {
+      el: document.querySelector('[data-role="tl"]'),
+      aspect: 960 / 1280,
+      baseTilt: -4.5,
+      start: 3.0,
+      dur: 1.5,
+      fromX: -90,
+      fromY: -70,
+      parallax: 16,
+      floatAmpX: 4.5,
+      floatAmpY: 5.5,
+      floatFreqX: 0.48,
+      floatFreqY: 0.62,
+      tiltAmp: 0.85,
+      phase: 1.1,
+      ease: (u) => {
+        const c1 = 1.15;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+      },
+    },
+    tr: {
+      el: document.querySelector('[data-role="tr"]'),
+      aspect: 720 / 1280,
+      baseTilt: 4.2,
+      start: 5.0,
+      dur: 1.5,
+      fromX: 90,
+      fromY: -70,
+      parallax: 17,
+      floatAmpX: 5.0,
+      floatAmpY: 4.8,
+      floatFreqX: 0.53,
+      floatFreqY: 0.44,
+      tiltAmp: 0.9,
+      phase: 2.4,
+      ease: (u) => {
+        const c1 = 1.35;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+      },
+    },
+    bl: {
+      el: document.querySelector('[data-role="bl"]'),
+      aspect: 1086 / 1448,
+      baseTilt: 3.6,
+      start: 7.0,
+      dur: 1.5,
+      fromX: -90,
+      fromY: 70,
+      parallax: 15,
+      floatAmpX: 4.2,
+      floatAmpY: 5.2,
+      floatFreqX: 0.39,
+      floatFreqY: 0.58,
+      tiltAmp: 0.75,
+      phase: 3.7,
+      ease: (u) => {
+        const s = 1 - Math.pow(1 - u, 3);
+        return s + Math.sin(u * Math.PI) * 0.045;
+      },
+    },
+    br: {
+      el: document.querySelector('[data-role="br"]'),
+      aspect: 954 / 1599,
+      baseTilt: -5.0,
+      start: 9.0,
+      dur: 1.5,
+      fromX: 90,
+      fromY: 70,
+      parallax: 18,
+      floatAmpX: 4.8,
+      floatAmpY: 4.4,
+      floatFreqX: 0.51,
+      floatFreqY: 0.47,
+      tiltAmp: 0.95,
+      phase: 4.9,
+      ease: (u) => {
+        const c1 = 1.25;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+      },
+    },
+  };
 
-    uniform vec2 uResolution;
-    uniform float uDpr;
-    uniform float uTime;
-    uniform vec2 uPortraitCenter;
-    uniform float uPortraitHeight;
-    uniform vec2 uSphereCenter;
-    uniform float uSphereRadius;
-    uniform vec2 uParallax;
-    uniform float uPointSize;
-    uniform float uReducedMotion;
-
-    varying vec3 vColor;
-    varying float vAlpha;
-    varying float vFlat;
-
-    void main() {
-      float t = uReducedMotion > 0.5 ? 20.0 : uTime;
-
-      // 0..6s sphere rotation, 6..12s unwind into flat portrait
-      float rotY = t * 0.42;
-      float tiltX = 0.14;
-      float cy = cos(rotY), sy = sin(rotY);
-      float cx = cos(tiltX), sx = sin(tiltX);
-
-      // Rotate around Y then tilt slightly around X
-      vec3 r1 = vec3(
-        aSpherePos.x * cy + aSpherePos.z * sy,
-        aSpherePos.y,
-        -aSpherePos.x * sy + aSpherePos.z * cy
-      );
-      vec3 r2 = vec3(
-        r1.x,
-        r1.y * cx - r1.z * sx,
-        r1.y * sx + r1.z * cx
-      ) * uSphereRadius;
-
-      float focal = uSphereRadius * 2.8;
-      float persp = focal / max(uSphereRadius * 0.5, focal - r2.z);
-      vec2 spherePos = uSphereCenter + r2.xy * persp;
-
-      float rawP = clamp((t - 6.0) / 6.0, 0.0, 1.0);
-      float stag = aRand.x * 0.34;
-      float u = clamp((rawP - stag) / (1.0 - 0.34), 0.0, 1.0);
-      float e = u < 0.5
-        ? 4.0 * u * u * u
-        : 1.0 - pow(-2.0 * u + 2.0, 3.0) * 0.5;
-
-      vec2 targetPos = uPortraitCenter + aPortraitPos * uPortraitHeight;
-      vec2 pos = mix(spherePos, targetPos, e);
-
-      // Spiral swirl during 6..12s flight (zero at u=0 and u=1)
-      float swirlEnv = sin(u * 3.14159265);
-      if (swirlEnv > 0.0001) {
-        vec2 pivot = mix(uSphereCenter, uPortraitCenter, e);
-        vec2 rel = pos - pivot;
-        float ang = swirlEnv * (1.25 + aRand.x * 0.75);
-        float ca = cos(ang), sa = sin(ang);
-        rel = vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
-        float radialPush = 1.0 + swirlEnv * (0.14 + aRand.z * 0.16);
-        pos = pivot + rel * radialPush;
-      }
-
-      // Subtle life from 16s onward (fades in smoothly from 12.5s)
-      float life = uReducedMotion > 0.5 ? 0.0 : smoothstep(12.5, 16.0, t);
-      if (life > 0.001) {
-        float breath = sin(t * 1.55 + aPortraitPos.y * 4.2 + aRand.y) * 0.85 * life;
-        float sway = cos(t * 1.15 + aPortraitPos.x * 4.8 + aRand.y) * 0.65 * life;
-        pos += vec2(sway, breath);
-      }
-
-      // Mouse/touch parallax
-      float depthFactor = mix(persp * 0.8, 0.45 + 0.55 * (1.0 - abs(aPortraitPos.y)), e);
-      pos += uParallax * depthFactor;
-
-      // Sphere shading + glow settles to exact source colors by 12s
-      float sphereDepth = clamp((r2.z / max(1.0, uSphereRadius) + 1.0) * 0.5, 0.0, 1.0);
-      float sphereShade = 0.68 + 0.55 * sphereDepth;
-      float shimmer = life * (0.09 * max(0.0, sin(t * 3.1 + aRand.y * 12.0)) * step(0.82, aRand.z));
-      vColor = aColor * mix(sphereShade, 1.0 + shimmer, e);
-      vAlpha = mix(0.62 + 0.36 * sphereDepth, 0.96, e);
-      vFlat = e;
-
-      vec2 ndc = vec2(
-        (pos.x / uResolution.x) * 2.0 - 1.0,
-        1.0 - (pos.y / uResolution.y) * 2.0
-      );
-      gl_Position = vec4(ndc, 0.0, 1.0);
-
-      float sizeSphere = max(2.2, uPointSize * 1.25 * persp);
-      gl_PointSize = mix(sizeSphere, uPointSize, e) * uDpr;
+  // Sync natural aspect ratios once images load
+  for (const cfg of Object.values(PHOTO_CONFIG)) {
+    const img = cfg.el.querySelector("img");
+    if (img.complete && img.naturalWidth > 0) {
+      cfg.aspect = img.naturalWidth / img.naturalHeight;
+    } else {
+      img.addEventListener("load", () => {
+        if (img.naturalWidth > 0) {
+          cfg.aspect = img.naturalWidth / img.naturalHeight;
+          layoutPhotos();
+        }
+      });
     }
-  `;
-
-  const PORTRAIT_FS = `
-    precision mediump float;
-    varying vec3 vColor;
-    varying float vAlpha;
-    varying float vFlat;
-
-    void main() {
-      vec2 p = gl_PointCoord - vec2(0.5);
-      float d = length(p);
-      if (d > 0.5) discard;
-      float edge = mix(0.06, 0.24, vFlat);
-      float soft = smoothstep(0.5, edge, d);
-      gl_FragColor = vec4(vColor, vAlpha * soft);
-    }
-  `;
-
-  const TEXT_VS = `
-    attribute vec2 aTargetPos;
-    attribute vec2 aScatterPos;
-    attribute vec3 aColor;
-    attribute vec3 aRand;
-
-    uniform vec2 uResolution;
-    uniform float uDpr;
-    uniform float uTime;
-    uniform vec2 uParallax;
-    uniform float uPointSize;
-    uniform float uReducedMotion;
-
-    varying vec3 vColor;
-    varying float vAlpha;
-
-    void main() {
-      float t = uReducedMotion > 0.5 ? 20.0 : uTime;
-      float raw = clamp((t - 12.0) / 4.0, 0.0, 1.0);
-      float u = clamp((raw - aRand.x * 0.36) / 0.64, 0.0, 1.0);
-      float e = 1.0 - pow(1.0 - u, 3.0);
-
-      vec2 pos = mix(aScatterPos, aTargetPos, e);
-
-      // Dust swirl while gathering
-      float env = sin(u * 3.14159265);
-      if (env > 0.0001) {
-        pos += vec2(
-          cos(aRand.y + u * 5.0),
-          sin(aRand.y * 1.3 + u * 4.0)
-        ) * (24.0 * env);
-      }
-
-      // Gentle float 16s+
-      float life = uReducedMotion > 0.5 ? 0.0 : smoothstep(15.2, 16.5, t);
-      pos.y += sin(t * 1.35 + aTargetPos.x * 0.015) * 3.2 * life;
-      pos += uParallax * 0.5;
-
-      float tw = 1.0 + 0.16 * max(0.0, sin(t * 2.6 + aRand.y * 6.0)) * life;
-      vColor = aColor * 1.14 * tw;
-      vAlpha = uReducedMotion > 0.5 ? 0.96 : smoothstep(0.0, 0.22, u) * 0.96;
-
-      vec2 ndc = vec2(
-        (pos.x / uResolution.x) * 2.0 - 1.0,
-        1.0 - (pos.y / uResolution.y) * 2.0
-      );
-      gl_Position = vec4(ndc, 0.0, 1.0);
-      gl_PointSize = uPointSize * aRand.z * uDpr;
-    }
-  `;
-
-  const SPARKLE_VS = `
-    attribute vec2 aBasePos;
-    attribute vec3 aColor;
-    attribute vec3 aRand;
-
-    uniform vec2 uResolution;
-    uniform float uDpr;
-    uniform float uTime;
-    uniform vec2 uParallax;
-    uniform float uReducedMotion;
-
-    varying vec3 vColor;
-    varying float vAlpha;
-
-    void main() {
-      float t = uTime;
-      vec2 pos = aBasePos;
-      if (uReducedMotion < 0.5) {
-        pos.x = mod(aBasePos.x + t * (4.0 + aRand.x * 7.0) * (aRand.z > 0.5 ? 1.0 : -1.0) + uResolution.x, uResolution.x);
-        pos.y = mod(aBasePos.y - t * (6.0 + aRand.y * 9.0) + uResolution.y * 100.0, uResolution.y);
-      }
-      pos += uParallax * (0.9 + aRand.x * 0.8);
-
-      float fadeIn = uReducedMotion > 0.5 ? 0.0 : smoothstep(14.0, 16.5, t);
-      float twinkle = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * (1.8 + aRand.x * 2.5) + aRand.y * 6.283));
-      vColor = aColor;
-      vAlpha = fadeIn * twinkle * 0.72;
-
-      vec2 ndc = vec2(
-        (pos.x / uResolution.x) * 2.0 - 1.0,
-        1.0 - (pos.y / uResolution.y) * 2.0
-      );
-      gl_Position = vec4(ndc, 0.0, 1.0);
-      gl_PointSize = (1.5 + aRand.z * 2.6) * uDpr;
-    }
-  `;
-
-  const GLOW_FS = `
-    precision mediump float;
-    varying vec3 vColor;
-    varying float vAlpha;
-
-    void main() {
-      vec2 p = gl_PointCoord - vec2(0.5);
-      float d = length(p);
-      if (d > 0.5) discard;
-      float soft = pow(smoothstep(0.5, 0.0, d), 1.35);
-      gl_FragColor = vec4(vColor, vAlpha * soft);
-    }
-  `;
-
-  function compileShader(type, src) {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      throw new Error(gl.getShaderInfoLog(s) || "Shader compile error");
-    }
-    return s;
   }
-
-  function createProgram(vsSrc, fsSrc) {
-    const p = gl.createProgram();
-    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
-    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(p) || "Program link error");
-    }
-    return p;
-  }
-
-  const portraitProg = createProgram(PORTRAIT_VS, PORTRAIT_FS);
-  const textProg = createProgram(TEXT_VS, GLOW_FS);
-  const sparkleProg = createProgram(SPARKLE_VS, GLOW_FS);
-
-  const portraitLocs = {
-    aPortraitPos: gl.getAttribLocation(portraitProg, "aPortraitPos"),
-    aSpherePos: gl.getAttribLocation(portraitProg, "aSpherePos"),
-    aColor: gl.getAttribLocation(portraitProg, "aColor"),
-    aRand: gl.getAttribLocation(portraitProg, "aRand"),
-    uResolution: gl.getUniformLocation(portraitProg, "uResolution"),
-    uDpr: gl.getUniformLocation(portraitProg, "uDpr"),
-    uTime: gl.getUniformLocation(portraitProg, "uTime"),
-    uPortraitCenter: gl.getUniformLocation(portraitProg, "uPortraitCenter"),
-    uPortraitHeight: gl.getUniformLocation(portraitProg, "uPortraitHeight"),
-    uSphereCenter: gl.getUniformLocation(portraitProg, "uSphereCenter"),
-    uSphereRadius: gl.getUniformLocation(portraitProg, "uSphereRadius"),
-    uParallax: gl.getUniformLocation(portraitProg, "uParallax"),
-    uPointSize: gl.getUniformLocation(portraitProg, "uPointSize"),
-    uReducedMotion: gl.getUniformLocation(portraitProg, "uReducedMotion"),
-  };
-
-  const textLocs = {
-    aTargetPos: gl.getAttribLocation(textProg, "aTargetPos"),
-    aScatterPos: gl.getAttribLocation(textProg, "aScatterPos"),
-    aColor: gl.getAttribLocation(textProg, "aColor"),
-    aRand: gl.getAttribLocation(textProg, "aRand"),
-    uResolution: gl.getUniformLocation(textProg, "uResolution"),
-    uDpr: gl.getUniformLocation(textProg, "uDpr"),
-    uTime: gl.getUniformLocation(textProg, "uTime"),
-    uParallax: gl.getUniformLocation(textProg, "uParallax"),
-    uPointSize: gl.getUniformLocation(textProg, "uPointSize"),
-    uReducedMotion: gl.getUniformLocation(textProg, "uReducedMotion"),
-  };
-
-  const sparkleLocs = {
-    aBasePos: gl.getAttribLocation(sparkleProg, "aBasePos"),
-    aColor: gl.getAttribLocation(sparkleProg, "aColor"),
-    aRand: gl.getAttribLocation(sparkleProg, "aRand"),
-    uResolution: gl.getUniformLocation(sparkleProg, "uResolution"),
-    uDpr: gl.getUniformLocation(sparkleProg, "uDpr"),
-    uTime: gl.getUniformLocation(sparkleProg, "uTime"),
-    uParallax: gl.getUniformLocation(sparkleProg, "uParallax"),
-    uReducedMotion: gl.getUniformLocation(sparkleProg, "uReducedMotion"),
-  };
 
   // ---------- State ----------
   let W = window.innerWidth;
   let H = window.innerHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  let portraitBuf = null;
-  let portraitCount = 0;
-  let portraitAspect = 0.62;
-  let sampleUnitSpacing = 0.0025;
-  let activeRatio = 1.0;
-
-  let textBuf = null;
-  let textCount = 0;
-  let textPointSize = 2.0;
-
-  let sparkleBuf = null;
-  const SPARKLE_COUNT = 160;
-
   let started = false;
-  let pendingStart = false;
   let startTime = 0;
-  let ready = false;
-
-  const pointer = { nx: 0, ny: 0, sx: 0, sy: 0 };
-
-  // Adaptive FPS monitor
   let lastFrameMs = 0;
   let avgDt = 1 / 60;
   let lastThrottleMs = 0;
 
-  // ---------- Sampling ----------
-  function buildPortraitParticles(img) {
-    const sW = img.width;
-    const sH = img.height;
-    portraitAspect = sW / sH;
+  const pointer = { nx: 0, ny: 0, sx: 0, sy: 0 };
 
-    const off = document.createElement("canvas");
-    off.width = sW;
-    off.height = sH;
-    const octx = off.getContext("2d", { willReadFrequently: true });
-    octx.drawImage(img, 0, 0, sW, sH);
-    const data = octx.getImageData(0, 0, sW, sH).data;
+  // ---------- Stars, Dust, Shooting Stars ----------
+  const STAR_PALETTE = [
+    [255, 255, 255],
+    [255, 232, 178],
+    [255, 209, 224],
+  ];
+  const MAX_STARS = 150;
+  let starLimit = MAX_STARS;
+  const stars = Array.from({ length: MAX_STARS }, (_, i) => {
+    const sparkle = i < 20;
+    const color = STAR_PALETTE[i % STAR_PALETTE.length];
+    return {
+      x: Math.random(),
+      y: Math.random(),
+      r: sparkle ? 1.8 + Math.random() * 1.4 : 0.6 + Math.random() * 1.3,
+      sparkle,
+      color,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.8 + Math.random() * 2.2,
+      baseAlpha: sparkle ? 0.55 + Math.random() * 0.4 : 0.25 + Math.random() * 0.55,
+    };
+  });
 
-    let opaqueCount = 0;
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] > 150) opaqueCount++;
-    }
+  const dust = Array.from({ length: 28 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    r: 0.7 + Math.random() * 1.1,
+    speed: 0.012 + Math.random() * 0.02,
+    drift: (Math.random() - 0.5) * 0.01,
+    phase: Math.random() * Math.PI * 2,
+    alpha: 0.14 + Math.random() * 0.22,
+  }));
 
-    const isMobile = window.innerWidth < 768 || window.matchMedia("(pointer: coarse)").matches;
-    const targetCount = isMobile ? 25000 : 60000;
-    const stride = Math.max(1, Math.sqrt(opaqueCount / targetCount));
-    sampleUnitSpacing = stride / sH;
+  let shootingStar = null;
+  let nextShootTime = 6 + Math.random() * 4;
 
-    const pts = [];
-    for (let fy = 0.5; fy < sH; fy += stride) {
-      for (let fx = 0.5; fx < sW; fx += stride) {
-        const jx = fx + (Math.random() - 0.5) * stride * 0.45;
-        const jy = fy + (Math.random() - 0.5) * stride * 0.45;
-        const ix = Math.max(0, Math.min(sW - 1, Math.round(jx)));
-        const iy = Math.max(0, Math.min(sH - 1, Math.round(jy)));
-        const idx = (iy * sW + ix) * 4;
-        if (data[idx + 3] <= 150) continue;
+  // Sparkles trailing the handwriting reveal (11..15s)
+  const trailSparkles = [];
+  let lastTrailEmit = 0;
+  let prevRevealTip = null;
 
-        pts.push(
-          (jx / sW - 0.5) * portraitAspect,
-          jy / sH - 0.5,
-          data[idx] / 255,
-          data[idx + 1] / 255,
-          data[idx + 2] / 255
-        );
+  // ---------- Layout ----------
+  function layoutPhotos() {
+    const narrow = W < 768 || W <= H;
+    const cCfg = PHOTO_CONFIG.centre;
+
+    // Centre photo: ~72% height on landscape, ~60% on portrait/narrow
+    const ch = narrow ? Math.min(H * 0.6, (W * 0.66) / cCfg.aspect) : H * 0.72;
+    const cw = ch * cCfg.aspect;
+    const cLeft = (W - cw) * 0.5;
+    const cTop = narrow ? H * 0.23 : H * 0.2;
+
+    cCfg.w = cw;
+    cCfg.h = ch;
+    cCfg.x = cLeft;
+    cCfg.y = cTop;
+
+    const marginX = Math.max(12, Math.min(54, W * 0.032));
+    const marginBot = Math.max(12, H * 0.035);
+    const topBandClear = narrow ? H * 0.2 : H * 0.182;
+
+    const sizeRatios = narrow
+      ? { tl: 0.24, tr: 0.27, bl: 0.26, br: 0.23 }
+      : { tl: 0.38, tr: 0.44, bl: 0.42, br: 0.36 };
+
+    const cornerPos = {};
+    for (const key of ["tl", "tr", "bl", "br"]) {
+      const cfg = PHOTO_CONFIG[key];
+      let h = H * sizeRatios[key];
+      let w = h * cfg.aspect;
+      if (narrow && w > W * 0.36) {
+        w = W * 0.36;
+        h = w / cfg.aspect;
       }
+      cfg.w = w;
+      cfg.h = h;
+      cornerPos[key] = { w, h };
     }
 
-    portraitCount = pts.length / 5;
+    // Overlap centre edges slightly (~12-16% of cw) while staying clear of face & top text
+    const overlap = Math.min(cw * 0.15, narrow ? 18 : 52);
+    const faceSafeLeft = cLeft + cw * 0.22;
+    const faceSafeRight = cLeft + cw * 0.78;
 
-    // Shuffle particle order once so adaptive count reduction keeps uniform spatial coverage
-    const order = new Uint32Array(portraitCount);
-    const sphereIdx = new Uint32Array(portraitCount);
-    for (let i = 0; i < portraitCount; i++) {
-      order[i] = i;
-      sphereIdx[i] = i;
+    // Top-left
+    const tl = PHOTO_CONFIG.tl;
+    tl.x = Math.max(marginX, Math.min(faceSafeLeft - tl.w, cLeft - tl.w + overlap));
+    tl.y = topBandClear;
+
+    // Top-right
+    const tr = PHOTO_CONFIG.tr;
+    tr.x = Math.min(W - marginX - tr.w, Math.max(faceSafeRight, cLeft + cw - overlap));
+    tr.y = topBandClear;
+
+    // Bottom-left
+    const bl = PHOTO_CONFIG.bl;
+    bl.x = Math.max(marginX, Math.min(faceSafeLeft - bl.w + 16, cLeft - bl.w + overlap));
+    bl.y = Math.max(tl.y + tl.h * 0.65, H - marginBot - bl.h);
+
+    // Bottom-right
+    const br = PHOTO_CONFIG.br;
+    br.x = Math.min(W - marginX - br.w, Math.max(faceSafeRight - 16, cLeft + cw - overlap));
+    br.y = Math.max(tr.y + tr.h * 0.65, H - marginBot - br.h);
+
+    for (const cfg of Object.values(PHOTO_CONFIG)) {
+      cfg.el.style.width = `${cfg.w.toFixed(1)}px`;
+      cfg.el.style.height = `${cfg.h.toFixed(1)}px`;
     }
-    for (let i = portraitCount - 1; i > 0; i--) {
-      const j = (Math.random() * (i + 1)) | 0;
-      const t = order[i];
-      order[i] = order[j];
-      order[j] = t;
-
-      const k = (Math.random() * (i + 1)) | 0;
-      const s = sphereIdx[i];
-      sphereIdx[i] = sphereIdx[k];
-      sphereIdx[k] = s;
-    }
-
-    // 11 floats per particle: px, py, sx, sy, sz, r, g, b, stagger, phase, rand
-    const strideFloats = 11;
-    const arr = new Float32Array(portraitCount * strideFloats);
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-
-    for (let i = 0; i < portraitCount; i++) {
-      const src = order[i] * 5;
-      const spk = sphereIdx[i];
-      const sy = 1 - (2 * (spk + 0.5)) / portraitCount;
-      const rr = Math.sqrt(Math.max(0, 1 - sy * sy));
-      const phi = spk * goldenAngle;
-
-      const dst = i * strideFloats;
-      arr[dst] = pts[src];
-      arr[dst + 1] = pts[src + 1];
-      arr[dst + 2] = Math.cos(phi) * rr;
-      arr[dst + 3] = sy;
-      arr[dst + 4] = Math.sin(phi) * rr;
-      arr[dst + 5] = pts[src + 2];
-      arr[dst + 6] = pts[src + 3];
-      arr[dst + 7] = pts[src + 4];
-      arr[dst + 8] = Math.random();
-      arr[dst + 9] = Math.random() * Math.PI * 2;
-      arr[dst + 10] = Math.random();
-    }
-
-    if (portraitBuf) gl.deleteBuffer(portraitBuf);
-    portraitBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, portraitBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
-    activeRatio = 1.0;
   }
 
-  function buildTextParticles() {
-    const bandH = Math.max(80, Math.round(H * 0.2));
-    const off = document.createElement("canvas");
-    off.width = W;
-    off.height = bandH;
-    const octx = off.getContext("2d", { willReadFrequently: true });
-
-    const narrow = W < 640;
-    const lines = narrow ? ["HAPPY BIRTHDAY", "CHAI"] : ["HAPPY BIRTHDAY CHAI"];
-    const fontFamily = '"Fredoka", "Trebuchet MS", system-ui, sans-serif';
-
-    let fontSize = Math.min(bandH * (narrow ? 0.38 : 0.52), W * 0.085);
-    while (fontSize > 16) {
-      octx.font = `700 ${fontSize}px ${fontFamily}`;
-      const maxW = Math.max(...lines.map((l) => octx.measureText(l).width));
-      const totalH = lines.length * fontSize * 1.15;
-      if (maxW <= W * 0.88 && totalH <= bandH * 0.84) break;
-      fontSize -= 2;
-    }
-
-    octx.font = `700 ${fontSize}px ${fontFamily}`;
-    octx.textAlign = "center";
-    octx.textBaseline = "middle";
-
-    const grad = octx.createLinearGradient(W * 0.2, 0, W * 0.8, bandH);
-    grad.addColorStop(0.0, "#ffe47a");
-    grad.addColorStop(0.5, "#ff9b63");
-    grad.addColorStop(1.0, "#ff5c9e");
-
-    octx.fillStyle = grad;
-    const lineGap = fontSize * 1.15;
-    const startY = bandH * 0.52 - ((lines.length - 1) * lineGap) / 2;
-    lines.forEach((line, i) => {
-      octx.fillText(line, W * 0.5, startY + i * lineGap);
-    });
-
-    const data = octx.getImageData(0, 0, W, bandH).data;
-    let lit = 0;
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] > 40) lit++;
-    }
-
-    const maxTextParticles = 14000;
-    const step = Math.max(1, Math.ceil(Math.sqrt(lit / maxTextParticles)));
-    textPointSize = Math.max(1.8, step * 1.55);
-
-    const pts = [];
-    for (let y = 0; y < bandH; y += step) {
-      for (let x = 0; x < W; x += step) {
-        const idx = (y * W + x) * 4;
-        if (data[idx + 3] <= 40) continue;
-        pts.push(
-          x,
-          y,
-          data[idx] / 255,
-          data[idx + 1] / 255,
-          data[idx + 2] / 255
-        );
-      }
-    }
-
-    textCount = pts.length / 5;
-    const strideFloats = 10; // tx, ty, sx, sy, r, g, b, stagger, phase, sizeScale
-    const arr = new Float32Array(textCount * strideFloats);
-    for (let i = 0; i < textCount; i++) {
-      const s = i * 5;
-      const d = i * strideFloats;
-      arr[d] = pts[s];
-      arr[d + 1] = pts[s + 1];
-      arr[d + 2] = (0.06 + Math.random() * 0.88) * W;
-      arr[d + 3] = (0.02 + Math.random() * 0.55) * H;
-      arr[d + 4] = pts[s + 2];
-      arr[d + 5] = pts[s + 3];
-      arr[d + 6] = pts[s + 4];
-      arr[d + 7] = Math.random();
-      arr[d + 8] = Math.random() * Math.PI * 2;
-      arr[d + 9] = 0.85 + Math.random() * 0.4;
-    }
-
-    if (textBuf) gl.deleteBuffer(textBuf);
-    textBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, textBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
-  }
-
-  function buildSparkles() {
-    const palette = [
-      [1.0, 0.88, 0.52],
-      [1.0, 0.65, 0.78],
-      [1.0, 0.96, 0.92],
-    ];
-    const strideFloats = 8; // x, y, r, g, b, r0, r1, r2
-    const arr = new Float32Array(SPARKLE_COUNT * strideFloats);
-    for (let i = 0; i < SPARKLE_COUNT; i++) {
-      const c = palette[i % palette.length];
-      const d = i * strideFloats;
-      arr[d] = Math.random() * W;
-      arr[d + 1] = Math.random() * H;
-      arr[d + 2] = c[0];
-      arr[d + 3] = c[1];
-      arr[d + 4] = c[2];
-      arr[d + 5] = Math.random();
-      arr[d + 6] = Math.random();
-      arr[d + 7] = Math.random();
-    }
-    if (sparkleBuf) gl.deleteBuffer(sparkleBuf);
-    sparkleBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, sparkleBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
-  }
-
-  // ---------- Layout / Resize ----------
   function resize() {
     W = window.innerWidth;
     H = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    buildTextParticles();
-    buildSparkles();
+
+    for (const c of [starsCanvas, fxCanvas]) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+    }
+    sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    layoutPhotos();
   }
 
   let resizeTimer = 0;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(resize, 90);
+    resizeTimer = setTimeout(resize, 70);
   });
 
-  // ---------- Input / Parallax ----------
-  function updatePointer(clientX, clientY) {
+  // ---------- Pointer Parallax ----------
+  function setPointer(clientX, clientY) {
     pointer.nx = (clientX / Math.max(1, W) - 0.5) * 2;
     pointer.ny = (clientY / Math.max(1, H) - 0.5) * 2;
   }
-  window.addEventListener("pointermove", (e) => updatePointer(e.clientX, e.clientY));
-  window.addEventListener("touchmove", (e) => {
-    if (e.touches[0]) updatePointer(e.touches[0].clientX, e.touches[0].clientY);
-  }, { passive: true });
+  window.addEventListener("pointermove", (e) => setPointer(e.clientX, e.clientY));
+  window.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches[0]) setPointer(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
   window.addEventListener("pointerleave", () => {
     pointer.nx = 0;
     pointer.ny = 0;
   });
 
-  // ---------- Controls ----------
-  function beginExperience() {
+  // ---------- Start & Audio ----------
+  function startExperience() {
     if (started) return;
-    if (!ready) {
-      pendingStart = true;
-      startBtn.textContent = "Loading…";
-      return;
-    }
     started = true;
     startTime = performance.now();
     lastFrameMs = startTime;
@@ -600,11 +315,15 @@
     startScreen.classList.add("hidden");
     setTimeout(() => {
       startScreen.hidden = true;
-    }, 650);
+    }, 620);
     muteBtn.hidden = false;
+
+    if (reducedMotion) {
+      applyReducedFinalState();
+    }
   }
 
-  startBtn.addEventListener("click", beginExperience);
+  startBtn.addEventListener("click", startExperience);
 
   muteBtn.addEventListener("click", () => {
     bgm.muted = !bgm.muted;
@@ -614,26 +333,246 @@
     iconMuted.hidden = !bgm.muted;
   });
 
-  // ---------- Render Loop ----------
-  function bindFloatAttr(loc, count, strideBytes, offsetBytes) {
-    if (loc < 0) return;
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, count, gl.FLOAT, false, strideBytes, offsetBytes);
+  function applyReducedFinalState() {
+    for (const cfg of Object.values(PHOTO_CONFIG)) {
+      cfg.el.style.opacity = "1";
+      cfg.el.style.filter = "blur(0px)";
+      cfg.el.style.transform = `translate3d(${cfg.x.toFixed(1)}px, ${cfg.y.toFixed(1)}px, 0) rotate(${cfg.baseTilt}deg) scale(1)`;
+    }
+    titleEl.style.opacity = "1";
+    titleEl.style.filter = "";
+    titleEl.style.webkitMaskImage = "none";
+    titleEl.style.maskImage = "none";
   }
 
+  // ---------- Drawing Helpers ----------
+  function drawFourPointStar(ctx, x, y, r, alpha, color) {
+    const [cr, cg, cb] = color;
+    ctx.save();
+    ctx.translate(x, y);
+
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 4.5);
+    glow.addColorStop(0, `rgba(${cr},${cg},${cb},${alpha * 0.7})`);
+    glow.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+    const len = r * 3.1;
+    const w = r * 0.42;
+    ctx.beginPath();
+    ctx.moveTo(0, -len);
+    ctx.quadraticCurveTo(w * 0.35, -w * 0.35, len, 0);
+    ctx.quadraticCurveTo(w * 0.35, w * 0.35, 0, len);
+    ctx.quadraticCurveTo(-w * 0.35, w * 0.35, -len, 0);
+    ctx.quadraticCurveTo(-w * 0.35, -w * 0.35, 0, -len);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawStarsLayer(t, dt) {
+    sCtx.clearRect(0, 0, W, H);
+    const fadeIn = reducedMotion ? 1 : Math.min(1, t / 2.2);
+    if (fadeIn <= 0) return;
+
+    // Stars
+    for (let i = 0; i < starLimit; i++) {
+      const s = stars[i];
+      const twinkle = reducedMotion
+        ? 1
+        : 0.45 + 0.55 * Math.sin(t * s.speed + s.phase);
+      const alpha = s.baseAlpha * twinkle * fadeIn;
+      const sx = s.x * W + pointer.sx * (s.sparkle ? 0.35 : 0.15);
+      const sy = s.y * H + pointer.sy * (s.sparkle ? 0.35 : 0.15);
+
+      if (s.sparkle) {
+        drawFourPointStar(sCtx, sx, sy, s.r, alpha, s.color);
+      } else {
+        const [cr, cg, cb] = s.color;
+        sCtx.fillStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+        sCtx.beginPath();
+        sCtx.arc(sx, sy, s.r, 0, Math.PI * 2);
+        sCtx.fill();
+      }
+    }
+
+    if (reducedMotion) return;
+
+    // Tiny dust drifting upward
+    for (const d of dust) {
+      const dy = ((d.y - t * d.speed) % 1 + 1) % 1;
+      const dx = ((d.x + Math.sin(t * 0.4 + d.phase) * 0.008 + t * d.drift) % 1 + 1) % 1;
+      const a = d.alpha * (0.6 + 0.4 * Math.sin(t * 1.4 + d.phase)) * fadeIn;
+      sCtx.fillStyle = `rgba(255, 232, 204, ${a})`;
+      sCtx.beginPath();
+      sCtx.arc(dx * W, dy * H, d.r, 0, Math.PI * 2);
+      sCtx.fill();
+    }
+
+    // Shooting star every 6 to 10 seconds
+    if (t >= nextShootTime && !shootingStar) {
+      shootingStar = {
+        x: W * (0.15 + Math.random() * 0.65),
+        y: H * (0.04 + Math.random() * 0.28),
+        vx: (Math.random() > 0.3 ? 1 : -1) * (460 + Math.random() * 240),
+        vy: 190 + Math.random() * 140,
+        age: 0,
+        life: 0.85 + Math.random() * 0.3,
+      };
+      nextShootTime = t + 6 + Math.random() * 4;
+    }
+
+    if (shootingStar) {
+      shootingStar.age += dt;
+      const p = shootingStar.age / shootingStar.life;
+      if (p >= 1) {
+        shootingStar = null;
+      } else {
+        const x = shootingStar.x + shootingStar.vx * shootingStar.age;
+        const y = shootingStar.y + shootingStar.vy * shootingStar.age;
+        const tailLen = 95;
+        const mag = Math.hypot(shootingStar.vx, shootingStar.vy);
+        const tx = x - (shootingStar.vx / mag) * tailLen;
+        const ty = y - (shootingStar.vy / mag) * tailLen;
+        const alpha = Math.sin(p * Math.PI) * 0.85;
+
+        const grad = sCtx.createLinearGradient(tx, ty, x, y);
+        grad.addColorStop(0, "rgba(255, 240, 210, 0)");
+        grad.addColorStop(0.7, `rgba(255, 224, 175, ${alpha * 0.5})`);
+        grad.addColorStop(1, `rgba(255, 255, 255, ${alpha})`);
+
+        sCtx.strokeStyle = grad;
+        sCtx.lineWidth = 1.8;
+        sCtx.lineCap = "round";
+        sCtx.beginPath();
+        sCtx.moveTo(tx, ty);
+        sCtx.lineTo(x, y);
+        sCtx.stroke();
+      }
+    }
+  }
+
+  function updatePhotos(t) {
+    const life = Math.max(0, Math.min(1, (t - 15.0) / 1.5));
+
+    for (const [key, cfg] of Object.entries(PHOTO_CONFIG)) {
+      if (t < cfg.start) {
+        cfg.el.style.opacity = "0";
+        continue;
+      }
+
+      const raw = Math.min(1, (t - cfg.start) / cfg.dur);
+      const e = cfg.ease(raw);
+
+      let x = cfg.x + cfg.fromX * (1 - e);
+      let y = cfg.y + cfg.fromY * (1 - e);
+      let scale = key === "centre" ? 1.05 - 0.05 * e : 0.96 + 0.04 * e;
+      let tilt = cfg.baseTilt;
+
+      if (life > 0) {
+        x += Math.sin(t * cfg.floatFreqX + cfg.phase) * cfg.floatAmpX * life;
+        y += Math.cos(t * cfg.floatFreqY + cfg.phase * 1.3) * cfg.floatAmpY * life;
+        tilt += Math.sin(t * 0.38 + cfg.phase) * cfg.tiltAmp * life;
+        if (key === "centre") {
+          scale *= 1 + Math.sin(t * 1.1) * 0.007 * life;
+        }
+      }
+
+      // Mild mouse/touch parallax (corners move more than centre)
+      const pWeight = key === "centre" ? Math.min(1, raw) : Math.min(1, raw) * life + (1 - life) * e;
+      x += pointer.sx * cfg.parallax * pWeight;
+      y += pointer.sy * cfg.parallax * pWeight;
+
+      const opacity = key === "centre" ? Math.min(1, raw * 1.15) : Math.min(1, raw * 1.35);
+      const blur = key === "centre" ? 20 * (1 - raw) : 14 * (1 - Math.min(1, raw * 1.15));
+
+      cfg.el.style.opacity = opacity.toFixed(3);
+      cfg.el.style.filter = blur > 0.08 ? `blur(${blur.toFixed(2)}px)` : "none";
+      cfg.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${tilt.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+    }
+  }
+
+  function updateTitleAndSparkles(t, dt) {
+    fxCtx.clearRect(0, 0, W, H);
+
+    if (t < 11.0) {
+      titleEl.style.opacity = "0";
+      prevRevealTip = null;
+      return;
+    }
+
+    const p = Math.min(1, (t - 11.0) / 4.0);
+    const easeP = 1 - Math.pow(1 - p, 2.2);
+    const pct = (easeP * 115).toFixed(2);
+    const soft = Math.max(0, easeP * 115 - 14).toFixed(2);
+    const maskGrad = `linear-gradient(90deg, #000 0%, #000 ${soft}%, transparent ${pct}%)`;
+
+    titleEl.style.opacity = Math.min(1, p * 4).toFixed(3);
+    titleEl.style.webkitMaskImage = maskGrad;
+    titleEl.style.maskImage = maskGrad;
+
+    const blur = p < 1 ? 3.5 * (1 - p) : 0;
+    titleEl.style.filter = blur > 0.05
+      ? `blur(${blur.toFixed(2)}px) drop-shadow(0 0 14px rgba(246,198,130,0.34)) drop-shadow(0 0 28px rgba(235,130,168,0.24))`
+      : "";
+
+    if (p >= 1 && !titleEl.classList.contains("shimmer")) {
+      titleEl.classList.add("shimmer");
+    }
+
+    // Emit small sparkles trailing the left-to-right reveal point (11..15s)
+    if (p < 1 && t - lastTrailEmit > 0.03) {
+      lastTrailEmit = t;
+      const rect = titleEl.getBoundingClientRect();
+      const tipX = rect.left + rect.width * Math.min(1, easeP);
+      const tipY = rect.top + rect.height * 0.52 + (Math.random() - 0.5) * rect.height * 0.42;
+      if (prevRevealTip === null || Math.abs(tipX - prevRevealTip) < rect.width) {
+        for (let i = 0; i < 2; i++) {
+          const color = STAR_PALETTE[(Math.random() * STAR_PALETTE.length) | 0];
+          trailSparkles.push({
+            x: tipX + (Math.random() - 0.5) * 12,
+            y: tipY + (Math.random() - 0.5) * 10,
+            vx: -18 - Math.random() * 24,
+            vy: (Math.random() - 0.5) * 26 - 8,
+            r: 1.0 + Math.random() * 1.4,
+            color,
+            age: 0,
+            life: 0.55 + Math.random() * 0.45,
+          });
+        }
+      }
+      prevRevealTip = tipX;
+    }
+
+    for (let i = trailSparkles.length - 1; i >= 0; i--) {
+      const sp = trailSparkles[i];
+      sp.age += dt;
+      if (sp.age >= sp.life) {
+        trailSparkles.splice(i, 1);
+        continue;
+      }
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      const a = (1 - sp.age / sp.life) * 0.9;
+      drawFourPointStar(fxCtx, sp.x, sp.y, sp.r, a, sp.color);
+    }
+  }
+
+  // ---------- Main Loop ----------
   function frame(now) {
     requestAnimationFrame(frame);
 
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    if (!started || !ready) return;
+    if (!started) return;
 
     const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameMs) / 1000));
     lastFrameMs = now;
     const t = (now - startTime) / 1000;
 
-    // 2s audio volume fade-in synced with timeline
+    // 2s audio fade-in synced to tap
     if (!bgm.paused) {
       const targetVol = Math.min(1, t / 2.0);
       if (Math.abs(bgm.volume - targetVol) > 0.005) {
@@ -641,122 +580,29 @@
       }
     }
 
-    // Adaptive particle reduction if FPS drops below ~42 fps
+    // Smooth pointer interpolation
+    pointer.sx += (pointer.nx - pointer.sx) * 0.08;
+    pointer.sy += (pointer.ny - pointer.sy) * 0.08;
+
+    // Adaptive star reduction if FPS drops below ~45 fps
     if (!reducedMotion && t > 1.5) {
       avgDt = avgDt * 0.92 + dt * 0.08;
-      if (avgDt > 1 / 42 && activeRatio > 0.4 && now - lastThrottleMs > 1200) {
-        activeRatio = Math.max(0.4, activeRatio * 0.75);
+      if (avgDt > 1 / 45 && starLimit > 50 && now - lastThrottleMs > 1200) {
+        starLimit = Math.max(50, Math.floor(starLimit * 0.75));
         lastThrottleMs = now;
         avgDt = 1 / 60;
       }
     }
 
-    // Smooth parallax
-    const pScale = reducedMotion ? 0 : 12;
-    pointer.sx += (pointer.nx * pScale - pointer.sx) * 0.08;
-    pointer.sy += (pointer.ny * pScale - pointer.sy) * 0.08;
+    drawStarsLayer(t, dt);
 
-    gl.enable(gl.BLEND);
-
-    // 1. Ambient sparkles (additive)
-    if (sparkleBuf && !reducedMotion) {
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.useProgram(sparkleProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, sparkleBuf);
-      const sb = 8 * 4;
-      bindFloatAttr(sparkleLocs.aBasePos, 2, sb, 0);
-      bindFloatAttr(sparkleLocs.aColor, 3, sb, 2 * 4);
-      bindFloatAttr(sparkleLocs.aRand, 3, sb, 5 * 4);
-      gl.uniform2f(sparkleLocs.uResolution, W, H);
-      gl.uniform1f(sparkleLocs.uDpr, dpr);
-      gl.uniform1f(sparkleLocs.uTime, t);
-      gl.uniform2f(sparkleLocs.uParallax, pointer.sx, pointer.sy);
-      gl.uniform1f(sparkleLocs.uReducedMotion, reducedMotion ? 1 : 0);
-      gl.drawArrays(gl.POINTS, 0, SPARKLE_COUNT);
-      if (sparkleLocs.aBasePos >= 0) gl.disableVertexAttribArray(sparkleLocs.aBasePos);
-      if (sparkleLocs.aColor >= 0) gl.disableVertexAttribArray(sparkleLocs.aColor);
-      if (sparkleLocs.aRand >= 0) gl.disableVertexAttribArray(sparkleLocs.aRand);
-    }
-
-    // 2. Portrait particles (standard alpha blend preserves exact saree/skin/jewellery colors)
-    if (portraitBuf && portraitCount > 0) {
-      const portraitH = Math.min(H * 0.75, (W * 0.92) / portraitAspect);
-      const portraitCenterY = H * 0.21 + portraitH * 0.5;
-      const sphereR = Math.min(W, H) * 0.28;
-      const baseDotSize = Math.max(1.8, sampleUnitSpacing * portraitH * 1.48);
-      const dotSize = baseDotSize / Math.sqrt(activeRatio);
-
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(portraitProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, portraitBuf);
-      const pb = 11 * 4;
-      bindFloatAttr(portraitLocs.aPortraitPos, 2, pb, 0);
-      bindFloatAttr(portraitLocs.aSpherePos, 3, pb, 2 * 4);
-      bindFloatAttr(portraitLocs.aColor, 3, pb, 5 * 4);
-      bindFloatAttr(portraitLocs.aRand, 3, pb, 8 * 4);
-      gl.uniform2f(portraitLocs.uResolution, W, H);
-      gl.uniform1f(portraitLocs.uDpr, dpr);
-      gl.uniform1f(portraitLocs.uTime, t);
-      gl.uniform2f(portraitLocs.uPortraitCenter, W * 0.5, portraitCenterY);
-      gl.uniform1f(portraitLocs.uPortraitHeight, portraitH);
-      gl.uniform2f(portraitLocs.uSphereCenter, W * 0.5, H * 0.52);
-      gl.uniform1f(portraitLocs.uSphereRadius, sphereR);
-      gl.uniform2f(portraitLocs.uParallax, pointer.sx, pointer.sy);
-      gl.uniform1f(portraitLocs.uPointSize, dotSize);
-      gl.uniform1f(portraitLocs.uReducedMotion, reducedMotion ? 1 : 0);
-      gl.drawArrays(gl.POINTS, 0, Math.floor(portraitCount * activeRatio));
-      if (portraitLocs.aPortraitPos >= 0) gl.disableVertexAttribArray(portraitLocs.aPortraitPos);
-      if (portraitLocs.aSpherePos >= 0) gl.disableVertexAttribArray(portraitLocs.aSpherePos);
-      if (portraitLocs.aColor >= 0) gl.disableVertexAttribArray(portraitLocs.aColor);
-      if (portraitLocs.aRand >= 0) gl.disableVertexAttribArray(portraitLocs.aRand);
-    }
-
-    // 3. Text particles ("HAPPY BIRTHDAY CHAI")
-    if (textBuf && textCount > 0 && (t >= 12.0 || reducedMotion)) {
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.useProgram(textProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, textBuf);
-      const tb = 10 * 4;
-      bindFloatAttr(textLocs.aTargetPos, 2, tb, 0);
-      bindFloatAttr(textLocs.aScatterPos, 2, tb, 2 * 4);
-      bindFloatAttr(textLocs.aColor, 3, tb, 4 * 4);
-      bindFloatAttr(textLocs.aRand, 3, tb, 7 * 4);
-      gl.uniform2f(textLocs.uResolution, W, H);
-      gl.uniform1f(textLocs.uDpr, dpr);
-      gl.uniform1f(textLocs.uTime, t);
-      gl.uniform2f(textLocs.uParallax, pointer.sx, pointer.sy);
-      gl.uniform1f(textLocs.uPointSize, textPointSize);
-      gl.uniform1f(textLocs.uReducedMotion, reducedMotion ? 1 : 0);
-      gl.drawArrays(gl.POINTS, 0, textCount);
-      if (textLocs.aTargetPos >= 0) gl.disableVertexAttribArray(textLocs.aTargetPos);
-      if (textLocs.aScatterPos >= 0) gl.disableVertexAttribArray(textLocs.aScatterPos);
-      if (textLocs.aColor >= 0) gl.disableVertexAttribArray(textLocs.aColor);
-      if (textLocs.aRand >= 0) gl.disableVertexAttribArray(textLocs.aRand);
+    if (!reducedMotion) {
+      updatePhotos(t);
+      updateTitleAndSparkles(t, dt);
     }
   }
 
-  // ---------- Boot ----------
-  const img = new Image();
-  img.onload = async () => {
-    try {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((r) => setTimeout(r, 1200)),
-      ]);
-    } catch (_) {}
-    buildPortraitParticles(img);
-    resize();
-    ready = true;
-    if (pendingStart) {
-      startBtn.textContent = "Tap to begin 🎂";
-      beginExperience();
-    }
-  };
-  img.onerror = () => {
-    startBtn.textContent = "Missing chai-cutout.png";
-    startBtn.disabled = true;
-  };
-  img.src = "chai-cutout.png";
-
+  // ---------- Init ----------
+  resize();
   requestAnimationFrame(frame);
 })();

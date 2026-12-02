@@ -6,14 +6,45 @@
   <title>Happy Birthday Chai</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Allura&family=Great+Vibes&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <canvas id="scene" aria-label="Animated birthday particle portrait for Chai"></canvas>
+  <canvas id="stars-canvas" aria-hidden="true"></canvas>
+
+  <main id="stage" aria-label="Birthday photo collage for Chai">
+    <header id="title-wrap" aria-label="Happy Birthday Chai">
+      <div class="title-scrim" aria-hidden="true"></div>
+      <h1 id="birthday-title">
+        <span class="title-line">Happy Birthday</span>
+        <span class="title-space"> </span>
+        <span class="title-line">Chai</span>
+      </h1>
+    </header>
+
+    <div class="photo-card photo-centre" data-role="centre">
+      <img src="centre.jpeg" alt="Chai portrait" decoding="async" />
+    </div>
+    <div class="photo-card photo-corner" data-role="tl">
+      <img src="tl.jpeg" alt="Chai memory top left" decoding="async" />
+    </div>
+    <div class="photo-card photo-corner" data-role="tr">
+      <img src="tr.jpeg" alt="Chai memory top right" decoding="async" />
+    </div>
+    <div class="photo-card photo-corner" data-role="bl">
+      <img src="bl.jpeg" alt="Chai memory bottom left" decoding="async" />
+    </div>
+    <div class="photo-card photo-corner" data-role="br">
+      <img src="br.jpeg" alt="Chai memory bottom right" decoding="async" />
+    </div>
+  </main>
+
+  <canvas id="fx-canvas" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+  <div class="film-grain" aria-hidden="true"></div>
 
   <div id="start-screen">
-    <button id="start-btn" type="button">Tap to begin 🎂</button>
+    <button id="start-btn" type="button">Tap to begin ✨</button>
   </div>
 
   <button id="mute-btn" type="button" hidden aria-label="Mute music" aria-pressed="false" title="Mute / Unmute">
