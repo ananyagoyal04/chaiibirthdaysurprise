@@ -19,6 +19,7 @@ body {
 }
 
 #stars-canvas,
+#sphere-canvas,
 #fx-canvas {
   position: fixed;
   inset: 0;
@@ -32,10 +33,14 @@ body {
   z-index: 1;
 }
 
+#sphere-canvas {
+  z-index: 2;
+}
+
 #stage {
   position: fixed;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   overflow: hidden;
 }
 

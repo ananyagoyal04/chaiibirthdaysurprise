@@ -3,6 +3,8 @@
 
   const starsCanvas = document.getElementById("stars-canvas");
   const sCtx = starsCanvas.getContext("2d");
+  const sphereCanvas = document.getElementById("sphere-canvas");
+  const spCtx = sphereCanvas.getContext("2d");
   const fxCanvas = document.getElementById("fx-canvas");
   const fxCtx = fxCanvas.getContext("2d");
 
@@ -20,13 +22,13 @@
     reducedMotion = e.matches;
   });
 
-  // Photo metadata & timeline config
+  // Photo metadata & shifted timeline config
   const PHOTO_CONFIG = {
     centre: {
       el: document.querySelector('[data-role="centre"]'),
       aspect: 732 / 1371,
       baseTilt: 0,
-      start: 0,
+      start: 8.0,
       dur: 3.0,
       fromX: 0,
       fromY: 0,
@@ -43,7 +45,7 @@
       el: document.querySelector('[data-role="tl"]'),
       aspect: 960 / 1280,
       baseTilt: -4.5,
-      start: 3.0,
+      start: 11.5,
       dur: 1.5,
       fromX: -90,
       fromY: -70,
@@ -64,7 +66,7 @@
       el: document.querySelector('[data-role="tr"]'),
       aspect: 720 / 1280,
       baseTilt: 4.2,
-      start: 5.0,
+      start: 13.5,
       dur: 1.5,
       fromX: 90,
       fromY: -70,
@@ -85,7 +87,7 @@
       el: document.querySelector('[data-role="bl"]'),
       aspect: 1086 / 1448,
       baseTilt: 3.6,
-      start: 7.0,
+      start: 15.5,
       dur: 1.5,
       fromX: -90,
       fromY: 70,
@@ -105,7 +107,7 @@
       el: document.querySelector('[data-role="br"]'),
       aspect: 954 / 1599,
       baseTilt: -5.0,
-      start: 9.0,
+      start: 17.5,
       dur: 1.5,
       fromX: 90,
       fromY: 70,
@@ -124,7 +126,6 @@
     },
   };
 
-  // Sync natural aspect ratios once images load
   for (const cfg of Object.values(PHOTO_CONFIG)) {
     const img = cfg.el.querySelector("img");
     if (img.complete && img.naturalWidth > 0) {
@@ -151,6 +152,85 @@
   let lastThrottleMs = 0;
 
   const pointer = { nx: 0, ny: 0, sx: 0, sy: 0 };
+
+  // ---------- Particle Sphere (Typed Arrays) ----------
+  const isMobile = window.innerWidth < 768 || window.matchMedia("(pointer: coarse)").matches;
+  const SPHERE_MAX = isMobile ? 3500 : 7000;
+  let sphereCount = SPHERE_MAX;
+
+  const spSx = new Float32Array(SPHERE_MAX);
+  const spSy = new Float32Array(SPHERE_MAX);
+  const spSz = new Float32Array(SPHERE_MAX);
+  const spStartX = new Float32Array(SPHERE_MAX);
+  const spStartY = new Float32Array(SPHERE_MAX);
+  const spDriftVx = new Float32Array(SPHERE_MAX);
+  const spDriftVy = new Float32Array(SPHERE_MAX);
+  const spSize = new Float32Array(SPHERE_MAX);
+  const spPhase = new Float32Array(SPHERE_MAX);
+  const spStagger = new Float32Array(SPHERE_MAX);
+  const spColorIdx = new Uint8Array(SPHERE_MAX);
+  const spKeepDust = new Uint8Array(SPHERE_MAX);
+
+  // Build Fibonacci sphere + random scatter + dissolve vectors
+  {
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const idxOrder = new Uint32Array(SPHERE_MAX);
+    for (let i = 0; i < SPHERE_MAX; i++) idxOrder[i] = i;
+    for (let i = SPHERE_MAX - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      const tmp = idxOrder[i];
+      idxOrder[i] = idxOrder[j];
+      idxOrder[j] = tmp;
+    }
+
+    for (let i = 0; i < SPHERE_MAX; i++) {
+      const k = idxOrder[i];
+      const y = 1 - (2 * (k + 0.5)) / SPHERE_MAX;
+      const rr = Math.sqrt(Math.max(0, 1 - y * y));
+      const phi = k * goldenAngle;
+
+      const sx = Math.cos(phi) * rr;
+      const sz = Math.sin(phi) * rr;
+      spSx[i] = sx;
+      spSy[i] = y;
+      spSz[i] = sz;
+
+      spStartX[i] = Math.random();
+      spStartY[i] = Math.random();
+
+      const outAng = Math.atan2(y, sx) + (Math.random() - 0.5) * 0.9;
+      const spd = 45 + Math.random() * 115;
+      spDriftVx[i] = Math.cos(outAng) * spd;
+      spDriftVy[i] = Math.sin(outAng) * spd - (28 + Math.random() * 52);
+
+      spSize[i] = 0.8 + Math.random() * 1.4; // 0.8 .. 2.2 px
+      spPhase[i] = Math.random() * Math.PI * 2;
+      spStagger[i] = Math.random();
+      spColorIdx[i] = i % 3;
+      spKeepDust[i] = i < 75 ? 1 : 0; // a few persist as gentle star dust
+    }
+  }
+
+  // Pre-rendered soft glow sprites (white, pale gold #ffd98a, soft rose #ffb3c7)
+  const SPHERE_COLORS = [
+    [255, 255, 255],
+    [255, 217, 138],
+    [255, 179, 199],
+  ];
+  const glowSprites = SPHERE_COLORS.map(([r, g, b]) => {
+    const c = document.createElement("canvas");
+    c.width = 24;
+    c.height = 24;
+    const gctx = c.getContext("2d");
+    const grad = gctx.createRadialGradient(12, 12, 0, 12, 12, 12);
+    grad.addColorStop(0, `rgba(${r},${g},${b},1)`);
+    grad.addColorStop(0.32, `rgba(${r},${g},${b},0.75)`);
+    grad.addColorStop(0.7, `rgba(${r},${g},${b},0.18)`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 24, 24);
+    return c;
+  });
 
   // ---------- Stars, Dust, Shooting Stars ----------
   const STAR_PALETTE = [
@@ -188,7 +268,7 @@
   let shootingStar = null;
   let nextShootTime = 6 + Math.random() * 4;
 
-  // Sparkles trailing the handwriting reveal (11..15s)
+  // Sparkles trailing the handwriting reveal (19.5..23.5s)
   const trailSparkles = [];
   let lastTrailEmit = 0;
   let prevRevealTip = null;
@@ -198,7 +278,6 @@
     const narrow = W < 768 || W <= H;
     const cCfg = PHOTO_CONFIG.centre;
 
-    // Centre photo: ~72% height on landscape, ~60% on portrait/narrow
     const ch = narrow ? Math.min(H * 0.6, (W * 0.66) / cCfg.aspect) : H * 0.72;
     const cw = ch * cCfg.aspect;
     const cLeft = (W - cw) * 0.5;
@@ -217,7 +296,6 @@
       ? { tl: 0.24, tr: 0.27, bl: 0.26, br: 0.23 }
       : { tl: 0.38, tr: 0.44, bl: 0.42, br: 0.36 };
 
-    const cornerPos = {};
     for (const key of ["tl", "tr", "bl", "br"]) {
       const cfg = PHOTO_CONFIG[key];
       let h = H * sizeRatios[key];
@@ -228,30 +306,24 @@
       }
       cfg.w = w;
       cfg.h = h;
-      cornerPos[key] = { w, h };
     }
 
-    // Overlap centre edges slightly (~12-16% of cw) while staying clear of face & top text
     const overlap = Math.min(cw * 0.15, narrow ? 18 : 52);
     const faceSafeLeft = cLeft + cw * 0.22;
     const faceSafeRight = cLeft + cw * 0.78;
 
-    // Top-left
     const tl = PHOTO_CONFIG.tl;
     tl.x = Math.max(marginX, Math.min(faceSafeLeft - tl.w, cLeft - tl.w + overlap));
     tl.y = topBandClear;
 
-    // Top-right
     const tr = PHOTO_CONFIG.tr;
     tr.x = Math.min(W - marginX - tr.w, Math.max(faceSafeRight, cLeft + cw - overlap));
     tr.y = topBandClear;
 
-    // Bottom-left
     const bl = PHOTO_CONFIG.bl;
     bl.x = Math.max(marginX, Math.min(faceSafeLeft - bl.w + 16, cLeft - bl.w + overlap));
     bl.y = Math.max(tl.y + tl.h * 0.65, H - marginBot - bl.h);
 
-    // Bottom-right
     const br = PHOTO_CONFIG.br;
     br.x = Math.min(W - marginX - br.w, Math.max(faceSafeRight - 16, cLeft + cw - overlap));
     br.y = Math.max(tr.y + tr.h * 0.65, H - marginBot - br.h);
@@ -267,11 +339,12 @@
     H = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    for (const c of [starsCanvas, fxCanvas]) {
+    for (const c of [starsCanvas, sphereCanvas, fxCanvas]) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
     }
     sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    spCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     layoutPhotos();
@@ -334,6 +407,7 @@
   });
 
   function applyReducedFinalState() {
+    spCtx.clearRect(0, 0, W, H);
     for (const cfg of Object.values(PHOTO_CONFIG)) {
       cfg.el.style.opacity = "1";
       cfg.el.style.filter = "blur(0px)";
@@ -376,10 +450,9 @@
 
   function drawStarsLayer(t, dt) {
     sCtx.clearRect(0, 0, W, H);
-    const fadeIn = reducedMotion ? 1 : Math.min(1, t / 2.2);
+    const fadeIn = reducedMotion ? 1 : Math.min(1, t / 2.5);
     if (fadeIn <= 0) return;
 
-    // Stars
     for (let i = 0; i < starLimit; i++) {
       const s = stars[i];
       const twinkle = reducedMotion
@@ -402,7 +475,6 @@
 
     if (reducedMotion) return;
 
-    // Tiny dust drifting upward
     for (const d of dust) {
       const dy = ((d.y - t * d.speed) % 1 + 1) % 1;
       const dx = ((d.x + Math.sin(t * 0.4 + d.phase) * 0.008 + t * d.drift) % 1 + 1) % 1;
@@ -413,7 +485,6 @@
       sCtx.fill();
     }
 
-    // Shooting star every 6 to 10 seconds
     if (t >= nextShootTime && !shootingStar) {
       shootingStar = {
         x: W * (0.15 + Math.random() * 0.65),
@@ -456,8 +527,121 @@
     }
   }
 
+  function drawSphereIntro(t) {
+    spCtx.clearRect(0, 0, W, H);
+    if (reducedMotion) return;
+
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const baseR = Math.min(W, H) * 0.28;
+    const R = baseR * (1 + 0.02 * Math.sin(t * 1.35)); // +/-2% breathing
+    const focal = R * 2.8;
+
+    const rotY = t * ((Math.PI * 2) / 20); // ~1 turn per 20s
+    const cyRot = Math.cos(rotY);
+    const syRot = Math.sin(rotY);
+    const tiltX = 0.22;
+    const cxTilt = Math.cos(tiltX);
+    const sxTilt = Math.sin(tiltX);
+
+    const assembleT = Math.min(1, t / 2.5);
+    const assembleE = 1 - Math.pow(1 - assembleT, 3);
+    const assembleFade = Math.min(1, t / 0.45);
+
+    spCtx.save();
+    spCtx.globalCompositeOperation = "lighter";
+
+    // Soft pulsing centre glow during hold (2.5..6s), fading cleanly before 10s
+    if (t >= 1.5 && t < 10.0) {
+      const glowIn = Math.min(1, Math.max(0, (t - 1.5) / 1.2));
+      const glowOut = t > 6.0 ? Math.max(0, 1 - (t - 6.0) / 3.5) : 1;
+      const pulse = 0.72 + 0.28 * Math.sin((t - 2.5) * 2.1);
+      const ga = glowIn * glowOut * pulse * 0.28;
+      if (ga > 0.005) {
+        const gR = R * 0.85;
+        const grad = spCtx.createRadialGradient(cx, cy, 0, cx, cy, gR);
+        grad.addColorStop(0, `rgba(255, 225, 165, ${ga})`);
+        grad.addColorStop(0.45, `rgba(255, 179, 199, ${ga * 0.52})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        spCtx.fillStyle = grad;
+        spCtx.beginPath();
+        spCtx.arc(cx, cy, gR, 0, Math.PI * 2);
+        spCtx.fill();
+      }
+    }
+
+    const fullyDissolved = t >= 10.0;
+    const limit = fullyDissolved ? Math.min(75, sphereCount) : sphereCount;
+
+    for (let i = 0; i < limit; i++) {
+      const keepDust = spKeepDust[i] === 1;
+      const sx0 = spSx[i];
+      const sy0 = spSy[i];
+      const sz0 = spSz[i];
+
+      // 3D rotation around Y, slight X tilt
+      const rx = sx0 * cyRot + sz0 * syRot;
+      const rz1 = -sx0 * syRot + sz0 * cyRot;
+      const ry = sy0 * cxTilt - rz1 * sxTilt;
+      const rz = sy0 * sxTilt + rz1 * cxTilt;
+
+      const zWorld = rz * R;
+      const persp = focal / Math.max(R * 0.45, focal - zWorld);
+      const sphereX = cx + rx * R * persp;
+      const sphereY = cy + ry * R * persp;
+
+      let px = sphereX;
+      let py = sphereY;
+      let dotScale = spSize[i] * persp;
+
+      const depthNorm = Math.max(0, Math.min(1, (rz + 1) * 0.5));
+      const shimmer = 0.65 + 0.35 * Math.sin(t * 2.6 + spPhase[i]);
+      let alpha = (0.3 + 0.68 * depthNorm) * shimmer * assembleFade;
+
+      if (t < 2.5) {
+        const startX = spStartX[i] * W;
+        const startY = spStartY[i] * H;
+        px = startX + (sphereX - startX) * assembleE;
+        py = startY + (sphereY - startY) * assembleE;
+      } else if (t >= 6.0) {
+        // Staggered peel-off between 6s and 10s
+        const peelStart = 6.0 + spStagger[i] * 2.3;
+        if (t > peelStart) {
+          const dtPeel = t - peelStart;
+          const p = Math.min(1, dtPeel / 1.7);
+
+          if (keepDust) {
+            // Smoothly morph into gentle drifting star dust that persists
+            const curlX = Math.sin(sphereY * 0.014 + t * 1.4 + spPhase[i]) * 18;
+            const dX = ((sphereX + spDriftVx[i] * dtPeel * 0.35 + curlX) % W + W) % W;
+            const dY = ((sphereY - (18 + spStagger[i] * 16) * dtPeel) % H + H) % H;
+            px = dX;
+            py = dY;
+            dotScale = 0.9 + 0.5 * (1 - Math.min(1, p)) + 0.3 * shimmer;
+            alpha = Math.min(alpha, 0.35 + 0.35 * shimmer);
+          } else {
+            if (p >= 1) continue;
+            const curlX = Math.sin(sphereY * 0.02 + t * 2.1 + spPhase[i]) * 26 * p;
+            const curlY = Math.cos(sphereX * 0.02 + t * 1.9 + spPhase[i]) * 20 * p;
+            px = sphereX + spDriftVx[i] * dtPeel + curlX;
+            py = sphereY + spDriftVy[i] * dtPeel + curlY;
+            dotScale *= Math.max(0.15, 1 - p * 0.78);
+            alpha *= Math.pow(1 - p, 1.55);
+          }
+        }
+      }
+
+      if (alpha <= 0.015) continue;
+      spCtx.globalAlpha = Math.min(1, alpha);
+      const drawR = dotScale * 2.4; // sprite has soft glow padding around core dot
+      spCtx.drawImage(glowSprites[spColorIdx[i]], px - drawR, py - drawR, drawR * 2, drawR * 2);
+    }
+
+    spCtx.restore();
+  }
+
   function updatePhotos(t) {
-    const life = Math.max(0, Math.min(1, (t - 15.0) / 1.5));
+    const life = Math.max(0, Math.min(1, (t - 23.5) / 1.5));
 
     for (const [key, cfg] of Object.entries(PHOTO_CONFIG)) {
       if (t < cfg.start) {
@@ -482,7 +666,6 @@
         }
       }
 
-      // Mild mouse/touch parallax (corners move more than centre)
       const pWeight = key === "centre" ? Math.min(1, raw) : Math.min(1, raw) * life + (1 - life) * e;
       x += pointer.sx * cfg.parallax * pWeight;
       y += pointer.sy * cfg.parallax * pWeight;
@@ -499,13 +682,13 @@
   function updateTitleAndSparkles(t, dt) {
     fxCtx.clearRect(0, 0, W, H);
 
-    if (t < 11.0) {
+    if (t < 19.5) {
       titleEl.style.opacity = "0";
       prevRevealTip = null;
       return;
     }
 
-    const p = Math.min(1, (t - 11.0) / 4.0);
+    const p = Math.min(1, (t - 19.5) / 4.0);
     const easeP = 1 - Math.pow(1 - p, 2.2);
     const pct = (easeP * 115).toFixed(2);
     const soft = Math.max(0, easeP * 115 - 14).toFixed(2);
@@ -524,7 +707,6 @@
       titleEl.classList.add("shimmer");
     }
 
-    // Emit small sparkles trailing the left-to-right reveal point (11..15s)
     if (p < 1 && t - lastTrailEmit > 0.03) {
       lastTrailEmit = t;
       const rect = titleEl.getBoundingClientRect();
@@ -562,7 +744,7 @@
     }
   }
 
-  // ---------- Main Loop ----------
+  // ---------- Single Main Loop & Single Clock ----------
   function frame(now) {
     requestAnimationFrame(frame);
 
@@ -572,7 +754,6 @@
     lastFrameMs = now;
     const t = (now - startTime) / 1000;
 
-    // 2s audio fade-in synced to tap
     if (!bgm.paused) {
       const targetVol = Math.min(1, t / 2.0);
       if (Math.abs(bgm.volume - targetVol) > 0.005) {
@@ -580,15 +761,19 @@
       }
     }
 
-    // Smooth pointer interpolation
     pointer.sx += (pointer.nx - pointer.sx) * 0.08;
     pointer.sy += (pointer.ny - pointer.sy) * 0.08;
 
-    // Adaptive star reduction if FPS drops below ~45 fps
-    if (!reducedMotion && t > 1.5) {
+    // Adaptive performance: if FPS drops below 45, reduce particles by 30%
+    if (!reducedMotion && t > 1.2) {
       avgDt = avgDt * 0.92 + dt * 0.08;
-      if (avgDt > 1 / 45 && starLimit > 50 && now - lastThrottleMs > 1200) {
-        starLimit = Math.max(50, Math.floor(starLimit * 0.75));
+      if (avgDt > 1 / 45 && now - lastThrottleMs > 1200) {
+        if (sphereCount > 1200 && t < 10.0) {
+          sphereCount = Math.max(1200, Math.floor(sphereCount * 0.7));
+        }
+        if (starLimit > 50) {
+          starLimit = Math.max(50, Math.floor(starLimit * 0.7));
+        }
         lastThrottleMs = now;
         avgDt = 1 / 60;
       }
@@ -597,6 +782,7 @@
     drawStarsLayer(t, dt);
 
     if (!reducedMotion) {
+      drawSphereIntro(t);
       updatePhotos(t);
       updateTitleAndSparkles(t, dt);
     }
